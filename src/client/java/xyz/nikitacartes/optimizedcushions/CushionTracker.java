@@ -45,7 +45,7 @@ public final class CushionTracker {
         if (cushion.level() != lastLevel) {
             flush(cushion.level());
         }
-        update(cushion);
+        markChanged(cushion);
     }
 
     public static void onUnload(final Cushion cushion) {
