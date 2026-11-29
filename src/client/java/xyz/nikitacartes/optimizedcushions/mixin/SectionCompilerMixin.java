@@ -3,10 +3,13 @@ package xyz.nikitacartes.optimizedcushions.mixin;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexSorting;
+//? if >=26.4 {
+import com.mojang.blaze3d.vertex.SectionBufferBuilder;
+//?}
 import java.util.ArrayList;
 //? if neoforge {
-import java.util.List;
-//?}
+/*import java.util.List;
+*///?}
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
@@ -29,8 +32,14 @@ import xyz.nikitacartes.optimizedcushions.CushionTracker;
 
 @Mixin(SectionCompiler.class)
 public abstract class SectionCompilerMixin {
+    // 26.4: getOrBeginLayer now returns SectionBufferBuilder (native addQuad).
+    //? if >=26.4 {
     @Shadow
+    protected abstract SectionBufferBuilder getOrBeginLayer(Map<ChunkSectionLayer, SectionBufferBuilder> startedLayers, SectionBufferBuilderPack builders, ChunkSectionLayer layer);
+    //?} else {
+    /*@Shadow
     protected abstract BufferBuilder getOrBeginLayer(Map<ChunkSectionLayer, BufferBuilder> startedLayers, SectionBufferBuilderPack builders, ChunkSectionLayer layer);
+    *///?}
 
     private static final Logger optimizedcushions$LOGGER = LoggerFactory.getLogger("optimizedcushions");
     /**
@@ -58,14 +67,23 @@ public abstract class SectionCompilerMixin {
         /*final List<?> additionalRenderers,
         *///?}
         final CallbackInfoReturnable<SectionCompiler.Results> cir,
-        final @Local(name = "startedLayers") Map<ChunkSectionLayer, BufferBuilder> startedLayers
+        // 26.4: startedLayers values are SectionBufferBuilder, not BufferBuilder.
+        //? if >=26.4 {
+        final @Local(name = "startedLayers") Map<ChunkSectionLayer, SectionBufferBuilder> startedLayers
+        //?} else {
+        /*final @Local(name = "startedLayers") Map<ChunkSectionLayer, BufferBuilder> startedLayers
+        *///?}
     ) {
         Map<Integer, CushionTracker.Snapshot> cushions = CushionTracker.getForSection(sectionPos.asLong());
         if (cushions == null || cushions.isEmpty()) {
             return;
         }
 
-        BufferBuilder builder = getOrBeginLayer(startedLayers, builders, ChunkSectionLayer.CUTOUT);
+        //? if >=26.4 {
+        SectionBufferBuilder builder = getOrBeginLayer(startedLayers, builders, ChunkSectionLayer.CUTOUT);
+        //?} else {
+        /*BufferBuilder builder = getOrBeginLayer(startedLayers, builders, ChunkSectionLayer.CUTOUT);
+        *///?}
 
         // Copy: inner maps are live, direct iteration could bake a torn set.
         Level clientLevel = Minecraft.getInstance().level;

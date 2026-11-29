@@ -3,6 +3,9 @@ package xyz.nikitacartes.optimizedcushions;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.QuadInstance;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+//? if >=26.4 {
+import com.mojang.blaze3d.vertex.SectionBufferBuilder;
+//?}
 import com.mojang.math.Axis;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -64,6 +67,58 @@ public final class CushionBaker {
 
     /** Called on section meshing worker threads (vanilla and Sodium alike: both regions expose block/sky brightness and cardinal lighting). */
     public static void emit(final VertexConsumer buffer, final CushionTracker.Snapshot cushion, final SectionPos sectionPos, final BlockAndTintGetter region) {
+        Prepared prepared = prepare(cushion, sectionPos, region);
+        if (prepared.quads().isEmpty()) {
+            return;
+        }
+        QuadInstance instance = new QuadInstance();
+        instance.setLightCoords(prepared.light());
+
+        // 26.4 removed VertexConsumer.putBlockBakedQuad; emulate the offset via a translated pose.
+        //? if >=26.4 {
+        PoseStack offsetStack = new PoseStack();
+        offsetStack.translate(prepared.offsetX(), prepared.offsetY(), prepared.offsetZ());
+        PoseStack.Pose offsetPose = offsetStack.last();
+        //?}
+
+        for (ColoredQuad colored : prepared.quads()) {
+            instance.setColor(colored.color());
+            //? if >=26.4 {
+            buffer.putBakedQuad(offsetPose, colored.quad(), instance);
+            //?} else {
+            /*buffer.putBlockBakedQuad(prepared.offsetX(), prepared.offsetY(), prepared.offsetZ(), colored.quad(), instance);
+            *///?}
+        }
+    }
+
+    // 26.4: SectionCompiler meshes into SectionBufferBuilder via native addQuad.
+    // The VertexConsumer overload above stays for the Sodium path.
+    //? if >=26.4 {
+    public static void emit(final SectionBufferBuilder buffer, final CushionTracker.Snapshot cushion, final SectionPos sectionPos, final BlockAndTintGetter region) {
+        Prepared prepared = prepare(cushion, sectionPos, region);
+        if (prepared.quads().isEmpty()) {
+            return;
+        }
+        QuadInstance instance = new QuadInstance();
+        instance.setLightCoords(prepared.light());
+        for (ColoredQuad colored : prepared.quads()) {
+            instance.setColor(colored.color());
+            buffer.addQuad(prepared.offsetX(), prepared.offsetY(), prepared.offsetZ(), colored.quad(), instance);
+        }
+    }
+    //?}
+
+    private record ColoredQuad(BakedQuad quad, int color) {
+    }
+
+    private record Prepared(List<ColoredQuad> quads, int light, float offsetX, float offsetY, float offsetZ) {
+        static Prepared empty() {
+            return new Prepared(List.of(), 0, 0.0F, 0.0F, 0.0F);
+        }
+    }
+
+    /** Builds every quad for one cushion snapshot; the two emit overloads differ only in the sink call. */
+    private static Prepared prepare(final CushionTracker.Snapshot cushion, final SectionPos sectionPos, final BlockAndTintGetter region) {
         // Worker threads can race atlas reload / init / disconnect: isolate per cushion
         // so one bad lookup never aborts the whole section.
         Minecraft mc = Minecraft.getInstance();
@@ -71,34 +126,38 @@ public final class CushionBaker {
         try {
             quads = templates(cushion.dir());
         } catch (Exception e) {
-            return;
+            return Prepared.empty();
         }
         TextureAtlasSprite sprite;
         try {
             var atlasManager = mc.getAtlasManager();
             sprite = atlasManager.getAtlasOrThrow(AtlasIds.BLOCKS).getSprite(SPRITE_IDS.get(cushion.color()));
         } catch (Exception e) {
-            return;
+            return Prepared.empty();
         }
         int light = LightCoordsUtil.pack(
             region.getBrightness(LightLayer.BLOCK, cushion.lightPos()),
             region.getBrightness(LightLayer.SKY, cushion.lightPos())
         );
         float[] diffuse = CardinalLighting.NETHER.equals(region.cardinalLighting()) ? DIFFUSE_NETHER : DIFFUSE_DEFAULT;
-        float offsetX = (float)(cushion.x() - sectionPos.minBlockX());
-        float offsetY = (float)(cushion.y() - sectionPos.minBlockY());
-        float offsetZ = (float)(cushion.z() - sectionPos.minBlockZ());
+        // 26.4 SectionBufferBuilder packs the quad offset in 1/15-block steps, so a fractional
+        // offset moves the cushion by up to half a pixel. Keep the offset on whole blocks and
+        // put the fraction into the vertex positions, which stay full floats.
+        double blockX = Math.floor(cushion.x());
+        double blockY = Math.floor(cushion.y());
+        double blockZ = Math.floor(cushion.z());
+        Vector3f fraction = new Vector3f((float)(cushion.x() - blockX), (float)(cushion.y() - blockY), (float)(cushion.z() - blockZ));
+        float offsetX = (float)(blockX - sectionPos.minBlockX());
+        float offsetY = (float)(blockY - sectionPos.minBlockY());
+        float offsetZ = (float)(blockZ - sectionPos.minBlockZ());
         BakedQuad.MaterialInfo materialInfo = new BakedQuad.MaterialInfo(sprite, ChunkSectionLayer.CUTOUT, null, null, null, -1, null, 0);
-        QuadInstance instance = new QuadInstance();
-        instance.setLightCoords(light);
-
+        List<ColoredQuad> colored = new ArrayList<>(quads.size());
         for (QuadTemplate template : quads) {
-            instance.setColor(ARGB.gray(diffuse[template.face().get3DDataValue()]));
             BakedQuad quad = new BakedQuad(
-                template.positions()[0],
-                template.positions()[1],
-                template.positions()[2],
-                template.positions()[3],
+                template.positions()[0].add(fraction, new Vector3f()),
+                template.positions()[1].add(fraction, new Vector3f()),
+                template.positions()[2].add(fraction, new Vector3f()),
+                template.positions()[3].add(fraction, new Vector3f()),
                 UVPair.pack(sprite.getU(template.u()[0]), sprite.getV(template.v()[0])),
                 UVPair.pack(sprite.getU(template.u()[1]), sprite.getV(template.v()[1])),
                 UVPair.pack(sprite.getU(template.u()[2]), sprite.getV(template.v()[2])),
@@ -106,8 +165,9 @@ public final class CushionBaker {
                 template.face(),
                 materialInfo
             );
-            buffer.putBlockBakedQuad(offsetX, offsetY, offsetZ, quad, instance);
+            colored.add(new ColoredQuad(quad, ARGB.gray(diffuse[template.face().get3DDataValue()])));
         }
+        return new Prepared(colored, light, offsetX, offsetY, offsetZ);
     }
 
     private static List<QuadTemplate> templates(final Direction direction) {

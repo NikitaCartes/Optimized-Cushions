@@ -1,6 +1,6 @@
 plugins {
     id("java")
-    id("net.fabricmc.fabric-loom") version "1.17-SNAPSHOT"
+    id("net.fabricmc.fabric-loom") version "1.19-SNAPSHOT"
     id("me.modmuss50.mod-publish-plugin") version "2.2.0"
     id("maven-publish")
 }
@@ -103,10 +103,13 @@ tasks.register<Copy>("collectJars") {
 // Resolve project properties outside the task lambda: inside `tasks.processResources { }`
 // the delegate is the task, whose `property(...)` does not see project properties.
 val modVersion = property("mod_version")
+val supportedMc = property("supported_minecraft_version")
 tasks.processResources {
+    exclude("META-INF/neoforge.mods.toml")
     inputs.property("version", modVersion)
+    inputs.property("supported_minecraft_version", supportedMc)
     filesMatching("fabric.mod.json") {
-        expand(mapOf("version" to modVersion))
+        expand(mapOf("version" to modVersion, "supported_minecraft_version" to supportedMc))
     }
 }
 

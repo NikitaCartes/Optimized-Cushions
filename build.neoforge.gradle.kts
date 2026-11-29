@@ -1,6 +1,6 @@
 plugins {
     id("java")
-    id("net.neoforged.moddev") version "2.0.147"
+    id("net.neoforged.moddev") version "2.0.150"
     id("dev.kikugie.fletching-table.neoforge") version "0.1.0-alpha.22"
     id("me.modmuss50.mod-publish-plugin") version "2.2.0"
 }
@@ -89,6 +89,7 @@ val modVersion = property("mod_version")
 val supportedMc = property("supported_minecraft_version")
 val neoforgeVersion = property("neoforge_version")
 tasks.processResources {
+    exclude("fabric.mod.json")
     val expansions = mapOf(
         "version" to modVersion,
         "supported_minecraft_version" to supportedMc,

@@ -1,6 +1,6 @@
 ### Release notes
-#### Fix
-- For first frame after placement, cushions would render as white cushion
+#### Add
+- 26.4 support
 
 ---
 
